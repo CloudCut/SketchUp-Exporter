@@ -82,7 +82,18 @@ module CloudCut
 
         # Extract contours now so the dialog can show each part's footprint and
         # the same operations get reused at export time (no double extraction).
-        operations = classified ? GeometryExtractor.extract_contours(classified, transform) : []
+        # A part with pockets on both faces is exported with a warning (its
+        # underside pockets aren't cut), or left out when its walls are
+        # sloped; the dialog says which under the part's name.
+        warnings = GeometryExtractor.part_warnings(classified)
+        notes = warnings.map { |w| w[:message] }
+        begin
+          operations = classified ? GeometryExtractor.extract_contours(classified, transform) : []
+        rescue GeometryExtractor::NotASheetPart => e
+          operations = []
+          warnings = []
+          notes = ["#{e.message}. It's left out of the export."]
+        end
 
         width_mm = 0.0
         height_mm = 0.0
@@ -101,6 +112,8 @@ module CloudCut
           thickness_mm: thickness_mm,
           material: material_name,
           operations: operations,
+          warnings: warnings,
+          notes: notes,
           width_mm: width_mm,
           height_mm: height_mm
         }
@@ -118,7 +131,7 @@ module CloudCut
 
       # Build parts JSON for the dialog
       parts_json = parts_info.map { |p|
-        "{\"name\":#{json_str(p[:name])},\"thickness\":#{p[:canonical_thickness_mm].round(2)},\"material\":#{json_str(p[:material])},\"width\":#{p[:width_mm].round(2)},\"height\":#{p[:height_mm].round(2)}}"
+        "{\"name\":#{json_str(p[:name])},\"thickness\":#{p[:canonical_thickness_mm].round(2)},\"material\":#{json_str(p[:material])},\"width\":#{p[:width_mm].round(2)},\"height\":#{p[:height_mm].round(2)},\"notes\":#{JSON.generate(p[:notes])}}"
       }.join(",")
 
       materials_json = materials.map { |m| json_str(m) }.join(",")
@@ -275,34 +288,29 @@ module CloudCut
         return nil
       end
 
-      # Reuse the operations already extracted when the dialog was built.
-      export_components = []
+      # Reuse the operations already extracted when the dialog was built,
+      # grouped by canonical thickness (shared across a cluster, so no
+      # rounding needed — parts in the same cluster share the exact same
+      # value). Parts with nothing to cut are left out.
+      thickness_groups = {}
       filtered_indices.each do |idx|
         pi = parts_info[idx]
         operations = pi[:operations]
         next if operations.nil? || operations.empty?
 
-        export_components << ExportComponent.new(
+        component = ExportComponent.new(
           pi[:name],
           pi[:guid],
           operations,
-          nil
+          nil,
+          pi[:warnings]
         )
+        (thickness_groups[pi[:canonical_thickness_mm]] ||= []) << component
       end
 
-      if export_components.empty?
+      if thickness_groups.empty?
         UI.messagebox("No exportable geometry found in the selected parts.")
         return nil
-      end
-
-      # Group by canonical thickness (shared across a cluster, so no rounding
-      # needed — parts in the same cluster share the exact same value).
-      thickness_groups = {}
-      filtered_indices.each_with_index do |orig_idx, i|
-        next if i >= export_components.length
-        pi = parts_info[orig_idx]
-        thickness_key = pi[:canonical_thickness_mm]
-        (thickness_groups[thickness_key] ||= []) << export_components[i]
       end
 
       [unit, format, thickness_groups]

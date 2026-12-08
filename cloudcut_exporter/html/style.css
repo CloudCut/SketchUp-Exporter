@@ -93,6 +93,7 @@ body{
 .part-detail{font-family:var(--font-mono);font-size:11px;color:var(--dim);margin-top:1px}
 .part-detail .dim{color:var(--text)}
 .part-detail .sep{color:var(--faint);margin:0 6px}
+.part-note{font-size:11.5px;line-height:1.4;color:#ffc46b;margin-top:3px;white-space:normal}
 
 /* ---- segmented toggle (units) ---- */
 .seg{display:flex;background:var(--bg-2);border:1px solid var(--border);border-radius:var(--r-md);padding:3px}

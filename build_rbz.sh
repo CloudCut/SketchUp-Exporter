@@ -28,7 +28,7 @@ cp "$SCRIPT_DIR/cloudcut_exporter.rb" "$TMPDIR/"
 mkdir -p "$TMPDIR/cloudcut_exporter/html"
 mkdir -p "$TMPDIR/cloudcut_exporter/icons"
 
-for f in main.rb utils.rb geometry_extractor.rb path_converter.rb \
+for f in main.rb utils.rb two_sided.rb geometry_extractor.rb path_converter.rb \
          svg_builder.rb json_builder.rb dialog.rb highlight.rb updater.rb; do
   cp "$SCRIPT_DIR/cloudcut_exporter/$f" "$TMPDIR/cloudcut_exporter/"
 done

@@ -74,6 +74,13 @@ module CloudCut
             comp_json["operations"] << op_json
           end
 
+          # [{code, message}], as the STEP Converter reports them. Additive:
+          # only present when there's something to say.
+          warnings = comp.warnings
+          if warnings && !warnings.empty?
+            comp_json["warnings"] = warnings.map { |w| { "code" => w[:code], "message" => w[:message] } }
+          end
+
           result["components"] << comp_json
         end
 

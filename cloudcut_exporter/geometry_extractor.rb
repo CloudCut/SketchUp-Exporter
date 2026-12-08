@@ -4,6 +4,13 @@ module CloudCut
 
       UNIFORM_SCALE_TOL = 0.0001
 
+      # Matching tolerance (inches) for vertices seen from the bed when
+      # merging a two-sided part's footprint.
+      FOOTPRINT_TOL = 0.0001
+
+      # A part that can't be cut from a sheet; the message says why.
+      class NotASheetPart < StandardError; end
+
       # Find all solid groups/components in the selection, recursively.
       # Returns an array of { entity:, transform:, ancestor_pids: } hashes,
       # where transform maps points from the entity's definition space into
@@ -127,24 +134,41 @@ module CloudCut
           end
         end
 
-        pockets_open_toward_high = true
-        unless pocket_faces.empty?
-          dot_sum = 0.0
-          pocket_faces.each do |_level, pf|
-            fn = pf[:normal]
-            dot_sum += fn[0] * sheet_normal[0] +
-                       fn[1] * sheet_normal[1] +
-                       fn[2] * sheet_normal[2]
-          end
-          pockets_open_toward_high = dot_sum > 0
+        # Which face goes up. Pockets open toward the tool, so the face they
+        # open from goes up: a pocket floor's outward normal points out of
+        # the material, into the pocket, toward that face. A part with
+        # pockets on both faces is laid with the busier face up (more pocket
+        # floors, then more pocket area); the pockets on the underside can't
+        # be reached and aren't cut (the part gets a warning). Never cut a
+        # pocket from the wrong side: its depth would be wrong.
+        toward_high = []
+        toward_low = []
+        pocket_faces.each do |level, pf|
+          fn = pf[:normal]
+          dot = fn[0] * sheet_normal[0] + fn[1] * sheet_normal[1] + fn[2] * sheet_normal[2]
+          (dot > 0 ? toward_high : toward_low) << [level, pf]
         end
+        pocket_area = lambda { |list| list.inject(0.0) { |sum, (_l, f)| sum + f[:area] } }
+
+        pockets_open_toward_high =
+          if pocket_faces.empty?
+            true
+          else
+            TwoSided.machining_top_is_high?(
+              toward_high.length, pocket_area.call(toward_high),
+              toward_low.length, pocket_area.call(toward_low),
+              TwoSided.high_side_is_up?(sheet_normal)
+            )
+          end
 
         if pockets_open_toward_high
           machining_top_level = highest
           bottom_faces = low_faces
+          machined, underside = toward_high, toward_low
         else
           machining_top_level = lowest
           bottom_faces = high_faces
+          machined, underside = toward_low, toward_high
         end
 
         return nil if bottom_faces.empty?
@@ -152,7 +176,7 @@ module CloudCut
         profile_face_info = bottom_faces.max_by { |f| f[:area] }
 
         pocket_groups = {}
-        pocket_faces.each do |level, f|
+        machined.each do |level, f|
           depth = (machining_top_level - level).abs
           key = pocket_groups.keys.find { |k| (k - depth).abs < 0.0001 } || depth
           (pocket_groups[key] ||= []) << f
@@ -166,8 +190,16 @@ module CloudCut
           through_hole_faces: bottom_faces,
           thickness:          thickness,
           pocket_faces:       pocket_groups,
+          underside_faces:    underside.map { |_level, f| f },
           sheet_normal:       sheet_normal
         }
+      end
+
+      # Warnings for a classified part: [{ code:, message: }].
+      def self.part_warnings(classified)
+        return [] unless classified
+        underside = classified[:underside_faces] || []
+        underside.empty? ? [] : [TwoSided.underside_warning(underside.length)]
       end
 
       # Extract contours from classified faces, producing ExportOperation objects.
@@ -186,27 +218,46 @@ module CloudCut
         u_axis, v_axis = build_axes_from_normal(world_normal)
 
         operations = []
-
-        # Profile: outer loop of the profile face
-        outer_contour = extract_loop(profile_face.outer_loop, origin, u_axis, v_axis, world_transform)
-        if outer_contour
-          outer_contour.is_outer = true
-          operations << ExportOperation.new(:profile, thickness, [outer_contour])
-        end
-
-        # Through-holes: inner loops of all bottom-side faces
         drill_contours = []
         profile_contours = []
+        underside_faces = classified[:underside_faces] || []
 
-        through_hole_faces.each do |face_dict|
-          face_obj = face_dict[:face]
-          face_obj.loops.each do |loop|
-            next if loop.outer?
-            contour = extract_loop(loop, origin, u_axis, v_axis, world_transform)
-            next unless contour
-            contour.is_outer = false
+        if underside_faces.empty?
+          # Profile: outer loop of the profile face
+          outer_contour = extract_loop(profile_face.outer_loop, origin, u_axis, v_axis, world_transform)
+          if outer_contour
+            outer_contour.is_outer = true
+            operations << ExportOperation.new(:profile, thickness, [outer_contour])
+          end
 
-            if circle_loop?(contour)
+          # Through-holes: inner loops of all bottom-side faces
+          through_hole_faces.each do |face_dict|
+            face_obj = face_dict[:face]
+            face_obj.loops.each do |loop|
+              next if loop.outer?
+              contour = extract_loop(loop, origin, u_axis, v_axis, world_transform)
+              next unless contour
+              contour.is_outer = false
+
+              if circle_loop?(contour)
+                drill_contours << contour
+              else
+                profile_contours << contour
+              end
+            end
+          end
+        else
+          # Pockets on both faces. The underside ones aren't cut, and the bed
+          # faces have their openings in them: tracing those would cut them
+          # through, and an underside dado or rabbet would notch or split the
+          # outline. The outline and through-holes come instead from the
+          # part's whole footprint seen from the bed: the bed faces with the
+          # underside pocket floors filled in.
+          footprint_contours(through_hole_faces + underside_faces, origin, u_axis, v_axis,
+                             world_transform).each_with_index do |contour, i|
+            if i == 0
+              operations << ExportOperation.new(:profile, thickness, [contour])
+            elsif circle_loop?(contour)
               drill_contours << contour
             else
               profile_contours << contour
@@ -333,6 +384,17 @@ module CloudCut
         edges = loop.edges
         return nil if edges.empty?
 
+        items = edges.map { |e| { edge: e, reversed: e.reversed_in?(loop.face) } }
+        extract_edge_items(items, origin, u_axis, v_axis, world_transform)
+      end
+
+      # The body of extract_loop, over a ring of items in loop order: each
+      # { edge:, reversed: } (reversed: the ring runs the edge end to start),
+      # or { line: [start_2d, end_2d] } for a stretch of an edge already
+      # projected (what's left of an edge cut short when merging a footprint).
+      def self.extract_edge_items(edges, origin, u_axis, v_axis, world_transform = Geom::Transformation.new)
+        curve_of = lambda { |item| item[:edge] ? item[:edge].curve : nil }
+
         # loop.edges can start anywhere in the ring, including mid-arc. If it
         # does, one arc run gets split across the array seam and exports as
         # two arcs — and the seam fragment can be a single edge, whose sweep
@@ -340,10 +402,10 @@ module CloudCut
         # starts at a run boundary. (A loop that is entirely one curve — a
         # full circle — walks k to 0 and is left untouched.)
         if edges.length > 1
-          first_curve = edges.first.curve
-          if first_curve.is_a?(Sketchup::ArcCurve) && edges.last.curve == first_curve
+          first_curve = curve_of.call(edges.first)
+          if first_curve.is_a?(Sketchup::ArcCurve) && curve_of.call(edges.last) == first_curve
             k = edges.length - 1
-            k -= 1 while k > 0 && edges[k - 1].curve == first_curve
+            k -= 1 while k > 0 && curve_of.call(edges[k - 1]) == first_curve
             edges = edges[k..-1] + edges[0...k] if k > 0
           end
         end
@@ -352,15 +414,19 @@ module CloudCut
         i = 0
 
         while i < edges.length
-          edge = edges[i]
-          curve = edge.curve
+          item = edges[i]
+          edge = item[:edge]
+          curve = curve_of.call(item)
 
-          if curve.is_a?(Sketchup::ArcCurve)
+          if item[:line]
+            segments << LineSeg.new(item[:line][0], item[:line][1])
+            i += 1
+          elsif curve.is_a?(Sketchup::ArcCurve)
             # Collect consecutive edges of this arc
             arc_edges = [edge]
             j = i + 1
-            while j < edges.length && edges[j].curve == curve
-              arc_edges << edges[j]
+            while j < edges.length && curve_of.call(edges[j]) == curve
+              arc_edges << edges[j][:edge]
               j += 1
             end
 
@@ -371,7 +437,7 @@ module CloudCut
             # imported circles can report angles that don't span 2π at all.
             first_edge = arc_edges.first
             last_edge = arc_edges.last
-            reversed = first_edge.reversed_in?(loop.face)
+            reversed = item[:reversed]
 
             if reversed
               start_pt = first_edge.end.position
@@ -448,7 +514,7 @@ module CloudCut
             i = j
           else
             # Straight edge or non-arc curve edge
-            reversed = edge.reversed_in?(loop.face)
+            reversed = item[:reversed]
             start_pt = reversed ? edge.end.position : edge.start.position
             end_pt = reversed ? edge.start.position : edge.end.position
 
@@ -465,6 +531,79 @@ module CloudCut
 
         return nil if segments.empty?
         ExportContour.new(segments, true, true)
+      end
+
+      # Outline and through-holes of a part with pockets on both faces:
+      # contours, the outline first. face_dicts are the faces seen from the
+      # bed (bed-level faces and underside pocket floors); merged, their
+      # outer boundary is the outline and their holes the real through-holes.
+      # Raises NotASheetPart when they don't merge into one clean region
+      # (walls that aren't square to the sheet).
+      def self.footprint_contours(face_dicts, origin, u_axis, v_axis, world_transform)
+        tiles = face_dicts.map do |fd|
+          fd[:face].loops.map do |loop|
+            pieces = loop.edges.map do |edge|
+              reversed = edge.reversed_in?(loop.face)
+              s = reversed ? edge.end.position : edge.start.position
+              e = reversed ? edge.start.position : edge.end.position
+              {
+                a: project_point(world_transform * s, origin, u_axis, v_axis),
+                b: project_point(world_transform * e, origin, u_axis, v_axis),
+                ref: [edge, reversed]
+              }
+            end
+            [loop.outer?, pieces]
+          end
+        end
+
+        begin
+          loops = TwoSided.footprint_loops(tiles, FOOTPRINT_TOL)
+        rescue TwoSided::FootprintError
+          raise NotASheetPart, TwoSided::SLOPED_TWO_SIDED
+        end
+
+        loops.each_with_index.map do |lp, i|
+          items = lp.map do |pc|
+            if pc[:whole]
+              edge, reversed = pc[:ref]
+              { edge: edge, reversed: pc[:forward] ? reversed : !reversed }
+            else
+              { line: pc[:forward] ? [pc[:a], pc[:b]] : [pc[:b], pc[:a]] }
+            end
+          end
+          contour = extract_edge_items(items, origin, u_axis, v_axis, world_transform)
+          contour.segments = merge_collinear_lines(contour.segments, FOOTPRINT_TOL)
+          contour.is_outer = (i == 0)
+          contour
+        end
+      end
+
+      # Join consecutive straight segments that continue in one line: the
+      # merged faces' edges meet end to end along the outline.
+      def self.merge_collinear_lines(segments, tol)
+        joinable = lambda do |s, t|
+          next false unless s.is_a?(LineSeg) && t.is_a?(LineSeg)
+          ux = s.end_pt[0] - s.start_pt[0]
+          uy = s.end_pt[1] - s.start_pt[1]
+          vx = t.end_pt[0] - t.start_pt[0]
+          vy = t.end_pt[1] - t.start_pt[1]
+          lu = Math.sqrt(ux * ux + uy * uy)
+          lv = Math.sqrt(vx * vx + vy * vy)
+          ux * vx + uy * vy > 0 && (ux * vy - uy * vx).abs / (lu + lv) < tol
+        end
+        out = []
+        segments.each do |seg|
+          if !out.empty? && joinable.call(out.last, seg)
+            out[-1] = LineSeg.new(out.last.start_pt, seg.end_pt)
+          else
+            out << seg
+          end
+        end
+        while out.length > 2 && joinable.call(out.last, out.first)
+          out[0] = LineSeg.new(out.last.start_pt, out.first.end_pt)
+          out.pop
+        end
+        out
       end
 
       # Compute SVG arc sweep and large-arc flags using a 2D midpoint sample.
@@ -629,6 +768,7 @@ module CloudCut
           through_hole_faces: sheet_faces,
           thickness:          0.0,
           pocket_faces:       [],
+          underside_faces:    [],
           sheet_normal:       sheet_normal
         }
       end

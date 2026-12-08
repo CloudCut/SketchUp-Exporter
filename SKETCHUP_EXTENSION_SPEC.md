@@ -86,7 +86,11 @@ This is the core of the exporter. For each body:
 
 **Step 6 — Determine machining direction.** If there are pockets, examine which direction their bottom faces point. The outward normal of a pocket bottom face points into the cavity (toward where the cutter enters). This tells us which side of the sheet the pockets open from — that's the "machining top."
 
+**Pockets on both faces.** Count the pocket floor faces that open toward each side. The face with **more** pockets is the machining top; on a tie, the face with more total pocket floor area; on a full tie, the face that's up in the model (+Z, else +Y, else +X). Pockets that open from the other face (the underside) are **not cut at all**, so no pocket is ever cut from the wrong side or at the wrong depth. The part is still exported, with a warning: "Has pockets on both faces. It's laid with the busier face up, so the N pocket(s) on the underside won't be cut." Parts with pockets on one face only are unchanged (all pockets on the bed side simply flips the part, no warning).
+
 **Step 7 — Choose the profile face.** Always use the **bottom face** (opposite from the machining top) for extracting the outer profile and through-holes. Why? The bottom face's outer boundary is the true part outline. The top face (machining side) can be split into multiple faces where pockets intersect the edges.
+
+When there are underside pockets, the bottom face has their openings in it (they'd be cut through) and an underside dado or rabbet can notch or split it. The outline and through-holes then come from the part's **footprint seen from the bed**: the bottom faces plus the underside pocket floors, merged into one region (shared boundaries cancel). Its outer boundary is the outline; its holes are the real through-holes. If the faces don't merge into one region (walls that aren't square to the sheet), the part is left out: "Has sloped walls and pockets on both faces, so it can't be cut from a sheet". Implemented in `two_sided.rb` (SketchUp) and `lib/two_sided.py` (Fusion); the STEP Converter does the same with OpenCASCADE.
 
 ### 2.3 Contour Extraction
 
@@ -482,6 +486,8 @@ def classify_faces(entities)
 
   # ------------------------------------------------------------------
   # Step 6: Determine which side pockets open from
+  # (Original sketch. The shipped code counts pockets per side and leaves
+  # underside pockets uncut: see "Pockets on both faces" in section 2.2.)
   # ------------------------------------------------------------------
 
   pockets_open_toward_high = true  # default

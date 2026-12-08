@@ -9,7 +9,8 @@ module CloudCut
     CircleSeg = Struct.new(:center, :radius)
     ExportContour = Struct.new(:segments, :is_closed, :is_outer)
     ExportOperation = Struct.new(:op_type, :cut_depth, :contours)
-    ExportComponent = Struct.new(:name, :guid, :operations, :bbox)
+    # warnings: [{ code:, message: }] (e.g. "underside"), or nil
+    ExportComponent = Struct.new(:name, :guid, :operations, :bbox, :warnings)
 
     # CloudCut API that "Send to CloudCut" posts exports to. Set the
     # CLOUDCUT_API_URL environment variable to test against a local workshop.
@@ -18,6 +19,7 @@ module CloudCut
     # Load support files
     dir = __dir__.force_encoding('UTF-8')
     Sketchup.require(File.join(dir, "utils"))
+    Sketchup.require(File.join(dir, "two_sided"))
     Sketchup.require(File.join(dir, "geometry_extractor"))
     Sketchup.require(File.join(dir, "path_converter"))
     Sketchup.require(File.join(dir, "svg_builder"))

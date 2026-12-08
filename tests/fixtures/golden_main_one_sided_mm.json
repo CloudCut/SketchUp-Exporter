@@ -1,0 +1,47 @@
+{
+  "source": {
+    "app": "sketchup",
+    "version": "test"
+  },
+  "exporterVersion": "v7-arc-fixes",
+  "units": "mm",
+  "width": 250.8,
+  "height": 150.8,
+  "stockThickness": 18.0,
+  "components": [
+    {
+      "name": "one_sided",
+      "sourceGuid": "guid-one_sided",
+      "operations": [
+        {
+          "type": "profile",
+          "cutDepth": 18.0,
+          "paths": [
+            "M25.400,125.400 L25.400,25.400 L225.400,25.400 L225.400,125.400 L25.400,125.400 Z"
+          ],
+          "circles": []
+        },
+        {
+          "type": "drill",
+          "cutDepth": 18.0,
+          "paths": [],
+          "circles": [
+            {
+              "cx": 125.4,
+              "cy": 40.4,
+              "r": 4.0
+            }
+          ]
+        },
+        {
+          "type": "pocket",
+          "cutDepth": 8.0,
+          "paths": [
+            "M35.400,55.400 L35.400,115.400 L95.400,115.400 L95.400,55.400 L35.400,55.400 Z"
+          ],
+          "circles": []
+        }
+      ]
+    }
+  ]
+}

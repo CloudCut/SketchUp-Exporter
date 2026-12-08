@@ -50,6 +50,14 @@ function renderParts() {
         '<div class="part-name">' + escapeHtml(p.name) + '</div>' +
         '<div class="part-detail">' + partDetailHtml(p) + '</div>' +
       '</div>';
+    // Notes (pockets on both faces): plain text, never markup
+    var notes = p.notes || [];
+    for (var n = 0; n < notes.length; n++) {
+      var note = document.createElement("div");
+      note.className = "part-note";
+      note.textContent = notes[n];
+      row.querySelector(".part-main").appendChild(note);
+    }
     listEl.appendChild(row);
   }
   var countEl = document.getElementById("partsCount");

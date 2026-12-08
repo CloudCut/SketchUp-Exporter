@@ -1,0 +1,47 @@
+{
+  "source": {
+    "app": "sketchup",
+    "version": "test"
+  },
+  "exporterVersion": "v7-arc-fixes",
+  "units": "in",
+  "width": 9.874,
+  "height": 5.937,
+  "stockThickness": 0.7087,
+  "components": [
+    {
+      "name": "one_sided_upside_down",
+      "sourceGuid": "guid-one_sided_upside_down",
+      "operations": [
+        {
+          "type": "profile",
+          "cutDepth": 0.7087,
+          "paths": [
+            "M1.0000,4.9370 L1.0000,1.0000 L8.8740,1.0000 L8.8740,4.9370 L1.0000,4.9370 Z"
+          ],
+          "circles": []
+        },
+        {
+          "type": "drill",
+          "cutDepth": 0.7087,
+          "paths": [],
+          "circles": [
+            {
+              "cx": 4.937,
+              "cy": 1.5906,
+              "r": 0.1575
+            }
+          ]
+        },
+        {
+          "type": "pocket",
+          "cutDepth": 0.315,
+          "paths": [
+            "M1.3937,2.1811 L1.3937,4.5433 L3.7559,4.5433 L3.7559,2.1811 L1.3937,2.1811 Z"
+          ],
+          "circles": []
+        }
+      ]
+    }
+  ]
+}
