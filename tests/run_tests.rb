@@ -195,3 +195,63 @@ class TestPlates < Minitest::Test
     end
   end
 end
+
+# A loop that keeps only a sliver of a big circle (a construction circle
+# trimmed back to the outline) must not export that sliver as a whole circle.
+# Issue GcodeAPI#128: a 0.36 mm leftover of a 142 mm circle came out as the
+# full circle, cut into the outline at both top corners.
+class TestCircleRuns < Minitest::Test
+  V = Sketchup::Vertex
+  P = Geom::Point3d
+
+  def items(edges)
+    edges.map { |e| { edge: e, reversed: false } }
+  end
+
+  def extract(edges)
+    o = P.new(0, 0, 0)
+    GE.extract_edge_items(items(edges), o, Geom::Vector3d.new(1, 0, 0), Geom::Vector3d.new(0, 1, 0)).segments
+  end
+
+  def on_circle(r, deg)
+    t = deg * Math::PI / 180
+    V.new(P.new(r * Math.cos(t), r * Math.sin(t), 0))
+  end
+
+  def test_sliver_of_a_big_circle_is_not_a_full_circle
+    circle = Sketchup::ArcCurve.new(P.new(0, 0, 0), 5.0)
+    a = on_circle(5.0, 90.0)
+    b = on_circle(5.0, 90.05) # chord 0.0044", far under 0.5% of r
+    c = V.new(P.new(-10, 20, 0))
+    d = V.new(P.new(10, 20, 0))
+    segs = extract([Sketchup::Edge.new(a, b, circle), Sketchup::Edge.new(b, c, nil),
+                    Sketchup::Edge.new(c, d, nil), Sketchup::Edge.new(d, a, nil)])
+    refute segs.any? { |s| s.is_a?(CloudCut::Exporter::CircleSeg) }, "sliver exported as a full circle"
+    assert_equal 4, segs.length
+    segs.each_with_index do |s, i|
+      prev = segs[i - 1]
+      assert_in_delta prev.end_pt[0], s.start_pt[0], 1e-9
+      assert_in_delta prev.end_pt[1], s.start_pt[1], 1e-9
+    end
+  end
+
+  def test_whole_circle_loop_is_a_circle
+    circle = Sketchup::ArcCurve.new(P.new(0, 0, 0), 2.0)
+    vs = (0...24).map { |k| on_circle(2.0, k * 15.0) }
+    segs = extract((0...24).map { |k| Sketchup::Edge.new(vs[k], vs[(k + 1) % 24], circle) })
+    assert_equal 1, segs.length
+    assert_kind_of CloudCut::Exporter::CircleSeg, segs[0]
+    assert_in_delta 2.0, segs[0].radius, 1e-9
+  end
+
+  def test_arc_run_through_most_of_a_circle_stays_an_arc
+    circle = Sketchup::ArcCurve.new(P.new(0, 0, 0), 2.0)
+    vs = (0..23).map { |k| on_circle(2.0, 90.0 + k * 15.0) } # 345 degrees
+    edges = (0...23).map { |k| Sketchup::Edge.new(vs[k], vs[k + 1], circle) }
+    edges << Sketchup::Edge.new(vs[23], vs[0], nil)
+    segs = extract(edges)
+    assert_kind_of CloudCut::Exporter::ArcSeg, segs[0]
+    assert segs[0].large_arc
+    assert_kind_of CloudCut::Exporter::LineSeg, segs[1]
+  end
+end

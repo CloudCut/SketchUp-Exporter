@@ -439,13 +439,18 @@ module CloudCut
             last_edge = arc_edges.last
             reversed = item[:reversed]
 
-            if reversed
-              start_pt = first_edge.end.position
-              end_pt = last_edge.start.position
-            else
-              start_pt = first_edge.start.position
-              end_pt = last_edge.end.position
-            end
+            start_vertex = reversed ? first_edge.end : first_edge.start
+            end_vertex = reversed ? last_edge.start : last_edge.end
+            start_pt = start_vertex.position
+            end_pt = end_vertex.position
+
+            # A full circle is a run that comes back to the vertex it started
+            # from, or that is the whole loop. Decided by topology, not by
+            # how close the ends are: a sliver left over from a big
+            # construction circle trimmed to the outline has ends a fraction
+            # of a millimetre apart, and exporting it as the whole circle cut
+            # that circle into the outline (GcodeAPI#128).
+            closed = start_vertex == end_vertex || arc_edges.length == edges.length
 
             start_world = world_transform * start_pt
             end_world = world_transform * end_pt
@@ -464,12 +469,14 @@ module CloudCut
               (end_2d[0] - start_2d[0])**2 + (end_2d[1] - start_2d[1])**2
             )
 
-            if chord < [1e-4, radius_2d * 0.005].max
-              # The run closes on itself (or falls short by well under any
-              # machinable amount): a full circle. Emitting it as an ArcSeg
-              # would produce a degenerate zero-chord arc that renders as
-              # nothing downstream.
+            if closed
+              # Emitting it as an ArcSeg would produce a degenerate
+              # zero-chord arc that renders as nothing downstream.
               segments << CircleSeg.new(center_2d, radius_2d)
+            elsif chord < 1e-4
+              # Open, but too short to carry an arc direction: a straight
+              # step keeps the outline connected.
+              segments << LineSeg.new(start_2d, end_2d)
             else
               # Partial arc.
               # Sample a midpoint on the actual arc to determine sweep
